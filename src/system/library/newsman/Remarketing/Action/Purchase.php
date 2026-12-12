@@ -147,11 +147,16 @@ class Purchase extends \Newsman\Remarketing\Action\AbstractAction {
 	 * reload of the success page does not send the purchase again.
 	 *
 	 * An order counts as received only after the tracker confirmed a purchase
-	 * (_nzm.onPurchase, called on an OK response) while the request for this
+	 * (_nzm.onPurchase, called on an OK response) while a request for this
 	 * order, issued on this page, is no longer waiting in the tracker's
 	 * nzm_retry queue. Anything less (tracker blocked, request failed, consent
 	 * denied, storage unavailable) leaves the order unmarked and the purchase is
 	 * sent again on the next view.
+	 *
+	 * A failed request of an earlier view may still wait in nzm_retry for its
+	 * next try. It does not keep the order unmarked, and once the order is
+	 * marked it is taken out of the queue, so the tracker does not send the
+	 * same purchase again.
 	 *
 	 * @param int|string|null $order_id
 	 *
@@ -186,25 +191,41 @@ function nzmIsOrderPurchase(url) {
 }
 function nzmPurchaseDelivered() {
 	var requests = window._nzm && window._nzm.stats && window._nzm.stats.requests;
-	var issued = false;
-	for (var i = 0; requests && i < requests.length; i++) {
-		if (nzmIsOrderPurchase(requests[i])) {
-			issued = true;
-		}
-	}
-	if (!issued) {
-		return false;
-	}
 	var pending = JSON.parse(window.localStorage.getItem('nzm_retry') || '[]');
-	if (!Array.isArray(pending)) {
+	if (!requests || !Array.isArray(pending)) {
 		return false;
 	}
+	var queued = {};
 	for (var j = 0; j < pending.length; j++) {
-		if (!pending[j] || typeof pending[j].url !== 'string' || nzmIsOrderPurchase(pending[j].url)) {
+		if (!pending[j] || typeof pending[j].url !== 'string') {
 			return false;
 		}
+		queued[pending[j].url] = true;
 	}
-	return true;
+	// A request of this page that the tracker no longer keeps for a retry.
+	for (var i = 0; i < requests.length; i++) {
+		if (typeof requests[i] === 'string' && nzmIsOrderPurchase(requests[i]) &&
+			!Object.prototype.hasOwnProperty.call(queued, requests[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+// Failed requests of earlier views for this order, still waiting for a retry.
+function nzmDropQueuedPurchases() {
+	var pending = JSON.parse(window.localStorage.getItem('nzm_retry') || '[]');
+	if (!Array.isArray(pending)) {
+		return;
+	}
+	var kept = [];
+	for (var j = 0; j < pending.length; j++) {
+		if (!(pending[j] && typeof pending[j].url === 'string' && nzmIsOrderPurchase(pending[j].url))) {
+			kept.push(pending[j]);
+		}
+	}
+	if (kept.length !== pending.length) {
+		window.localStorage.setItem('nzm_retry', JSON.stringify(kept));
+	}
 }
 function nzmMarkSent() {
 	try {
@@ -224,6 +245,7 @@ function nzmMarkSent() {
 			delete sent[ids[k]];
 		}
 		window.localStorage.setItem(nzmSentKey, JSON.stringify(sent));
+		nzmDropQueuedPurchases();
 	} catch (e) {}
 }
 function nzmWatchDelivery(attempt) {
