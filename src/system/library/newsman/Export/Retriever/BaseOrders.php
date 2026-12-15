@@ -44,6 +44,9 @@ class BaseOrders extends AbstractRetriever implements RetrieverInterface {
 			$where[] = "o.store_id = " . (int)$store_id;
 		}
 
+		// Orders with status 0 are "missing orders": checkouts that were never confirmed. They are never exported.
+		$where[] = "o.order_status_id > 0";
+
 		if (!empty($params['filters'])) {
 			foreach ($params['filters'] as $filter) {
 				if (is_array($filter)) {
@@ -52,8 +55,6 @@ class BaseOrders extends AbstractRetriever implements RetrieverInterface {
 					$where[] = $filter;
 				}
 			}
-		} else {
-			$where[] = "o.order_status_id > 0";
 		}
 
 		if (!empty($where)) {
